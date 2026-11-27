@@ -1,6 +1,6 @@
 /**
  * Client-side PII Detection Engine.
- * Detects, validates, and resolves overlaps across 6 core PII categories plus custom regex rules.
+ * Detects, validates, and resolves overlaps in O(N log N) across 6 core PII categories plus custom regex rules.
  */
 
 import { validateCreditCard } from './luhnAlgorithm.js';
@@ -132,12 +132,12 @@ export const CORE_CATEGORY_KEYS = [
 const BUILTIN_PATTERNS = [
   {
     category: 'CREDIT_CARD',
-    regex: /(?<![\d.A-Za-z])(?:\d[\s-]?){12,18}\d(?!\.\d|[\dA-Za-z])/g,
+    regex: /(?<![\d.A-Za-z])(?:\d[ -]?){12,18}\d(?!\.\d|[\dA-Za-z])/g,
     validate: validateCreditCard,
   },
   {
     category: 'AADHAAR',
-    regex: /(?<![\d.])(?:\d{4}[\s-]\d{4}[\s-]\d{4}|\d{12})(?!\.\d|\d|[\s-]\d{4})/g,
+    regex: /(?<![\d.]|\d{4}[ -])(?:\d{4}[ -]\d{4}[ -]\d{4}|\d{12})(?!\.\d|\d|[ -]\d{4})/g,
     validate: validateAadhaar,
   },
   {
@@ -158,13 +158,18 @@ const BUILTIN_PATTERNS = [
   {
     category: 'PHONE',
     regex:
-      /(?<![\dA-Za-z])(?:\+\d{1,3}[\s.-]?(?:\(\d{1,4}\)[\s.-]?)?(?:\d[\s.-]?){9,13}\d|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}|(?:0[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}|(?:0[\s.-]?)?[6-9]\d{9}|\d{3}[\s.-]\d{3}[\s.-]\d{4})(?![\dA-Za-z])/g,
+      /(?<![\dA-Za-z])(?:\+\d{1,3}[ .-]?(?:\(\d{1,4}\)[ .-]?)?(?:\d[ .-]?){9,13}\d|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|(?:0[ .-]?)?[6-9]\d{4}[ .-]?\d{5}|(?:0[ .-]?)?[6-9]\d{9}|\d{3}[ .-]\d{3}[ .-]\d{4})(?![\dA-Za-z])/g,
     validate: validatePhone,
   },
 ];
 
+const MAX_CUSTOM_PATTERN_LENGTH = 200;
+const MAX_CUSTOM_RULES = 25;
+const MAX_MATCHES_PER_PATTERN = 10000;
+const NESTED_QUANTIFIER_REGEX = /\([^)]*[+*?][^)]*\)[+*?{]/;
+
 /**
- * Compute 1-based line and column number for a character offset.
+ * Compute 1-based line and column number for a character offset via binary search.
  * @param {number[]} lineStarts
  * @param {number} index
  * @returns {{ line: number, column: number }}
@@ -198,22 +203,78 @@ function buildLineStarts(text) {
 }
 
 /**
- * Safely compile a user-defined custom regex rule.
- * @param {{ id: string, name: string, pattern: string, flags?: string }} rule
+ * Insert candidate into a start-sorted disjoint interval array in O(log N) lookup.
+ * Returns true if inserted (no overlap), false if it overlaps an existing interval.
+ * @param {Array} sortedAccepted
+ * @param {object} cand
+ * @returns {boolean}
+ */
+function insertIfDisjoint(sortedAccepted, cand) {
+  let low = 0;
+  let high = sortedAccepted.length;
+
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sortedAccepted[mid].start < cand.start) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+
+  // Check immediate predecessor interval
+  if (low > 0 && sortedAccepted[low - 1].end > cand.start) {
+    return false;
+  }
+  // Check immediate successor interval
+  if (low < sortedAccepted.length && sortedAccepted[low].start < cand.end) {
+    return false;
+  }
+
+  sortedAccepted.splice(low, 0, cand);
+  return true;
+}
+
+/**
+ * Safely compile a user-defined custom regex rule with ReDoS guardrails.
+ * @param {{ id?: string, name?: string, pattern: string, flags?: string }} rule
  * @returns {{ regex: RegExp | null, error: string | null }}
  */
 export function compileCustomRule(rule) {
   try {
     const pattern = String(rule?.pattern || '').trim();
     if (!pattern) {
-      return { regex: null, error: 'Pattern cannot be empty' };
+      return { regex: null, error: 'Pattern cannot be empty.' };
     }
+    if (pattern.length > MAX_CUSTOM_PATTERN_LENGTH) {
+      return {
+        regex: null,
+        error: `Pattern exceeds maximum length of ${MAX_CUSTOM_PATTERN_LENGTH} characters.`,
+      };
+    }
+    if (NESTED_QUANTIFIER_REGEX.test(pattern)) {
+      return {
+        regex: null,
+        error: 'Nested quantifiers are disallowed to prevent regex backtracking.',
+      };
+    }
+
     const rawFlags = String(rule?.flags || 'g').replace(/[^gimsuy]/g, '');
     const flags = rawFlags.includes('g') ? rawFlags : `${rawFlags}g`;
     const regex = new RegExp(pattern, flags);
+
+    // Reject patterns that match empty string unconditionally
+    if (regex.test('')) {
+      return {
+        regex: null,
+        error: 'Pattern must not match empty strings.',
+      };
+    }
+    regex.lastIndex = 0;
+
     return { regex, error: null };
   } catch (err) {
-    return { regex: null, error: err?.message || 'Invalid regular expression' };
+    return { regex: null, error: err?.message || 'Invalid regular expression.' };
   }
 }
 
@@ -224,7 +285,7 @@ export function compileCustomRule(rule) {
  */
 export function detectPII(text, options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const source = String(text || '');
+  const source = typeof text === 'string' ? text : String(text ?? '');
 
   const enabledCategories = options.enabledCategories || {
     EMAIL: true,
@@ -234,7 +295,9 @@ export function detectPII(text, options = {}) {
     AADHAAR: true,
     CREDIT_CARD: true,
   };
-  const customRules = Array.isArray(options.customRules) ? options.customRules : [];
+  const customRules = Array.isArray(options.customRules)
+    ? options.customRules.slice(0, MAX_CUSTOM_RULES)
+    : [];
 
   if (!source) {
     return {
@@ -258,56 +321,76 @@ export function detectPII(text, options = {}) {
   const lineStarts = buildLineStarts(source);
   const candidates = [];
   const rejected = [];
+  const rejectedCardSpans = [];
 
   for (const spec of BUILTIN_PATTERNS) {
     if (enabledCategories[spec.category] === false) {
       continue;
     }
 
-    const regex = new RegExp(spec.regex.source, spec.regex.flags);
-    let match;
-    while ((match = regex.exec(source)) !== null) {
-      const value = match[0];
-      if (!value) {
-        regex.lastIndex += 1;
-        continue;
-      }
+    const regex = spec.regex;
+    regex.lastIndex = 0;
+    try {
+      let match;
+      let guard = 0;
+      while ((match = regex.exec(source)) !== null && guard < MAX_MATCHES_PER_PATTERN) {
+        guard += 1;
+        const value = match[0];
+        if (!value) {
+          regex.lastIndex += 1;
+          continue;
+        }
 
-      const start = match.index;
-      const end = start + value.length;
-      const pos = getLineAndColumn(lineStarts, start);
-      const validation = spec.validate(value);
+        const start = match.index;
+        const end = start + value.length;
 
-      if (validation.isValid) {
-        candidates.push({
-          category: spec.category,
-          categoryLabel: PII_CATEGORIES[spec.category].label,
-          value,
-          start,
-          end,
-          line: pos.line,
-          column: pos.column,
-          priority: PII_CATEGORIES[spec.category].priority,
-          isValid: true,
-          validationStatus: 'Verified',
-          validationReason: validation.reason,
-          meta: validation.brand ? { brand: validation.brand } : undefined,
-        });
-      } else {
-        rejected.push({
-          id: `rej-${spec.category}-${start}-${end}`,
-          category: spec.category,
-          categoryLabel: PII_CATEGORIES[spec.category].label,
-          value,
-          start,
-          end,
-          line: pos.line,
-          column: pos.column,
-          isValid: false,
-          validationStatus: 'Rejected',
-          validationReason: validation.reason,
-        });
+        // Prevent lower-priority numeric detectors from slicing a rejected credit card number
+        if (
+          (spec.category === 'AADHAAR' || spec.category === 'PHONE') &&
+          rejectedCardSpans.some((span) => start < span.end && end > span.start)
+        ) {
+          continue;
+        }
+
+        const pos = getLineAndColumn(lineStarts, start);
+        const validation = spec.validate(value);
+
+        if (validation.isValid) {
+          candidates.push({
+            category: spec.category,
+            categoryLabel: PII_CATEGORIES[spec.category].label,
+            value,
+            start,
+            end,
+            line: pos.line,
+            column: pos.column,
+            priority: PII_CATEGORIES[spec.category].priority,
+            isValid: true,
+            validationStatus: 'Verified',
+            validationReason: validation.reason,
+            meta: validation.brand ? { brand: validation.brand } : undefined,
+          });
+        } else {
+          if (spec.category === 'CREDIT_CARD') {
+            rejectedCardSpans.push({ start, end });
+          }
+          rejected.push({
+            id: `rej-${spec.category}-${start}-${end}`,
+            category: spec.category,
+            categoryLabel: PII_CATEGORIES[spec.category].label,
+            value,
+            start,
+            end,
+            line: pos.line,
+            column: pos.column,
+            isValid: false,
+            validationStatus: 'Rejected',
+            validationReason: validation.reason,
+          });
+        }
       }
+    } finally {
+      regex.lastIndex = 0;
     }
   }
 
@@ -355,18 +438,11 @@ export function detectPII(text, options = {}) {
     return a.start - b.start;
   });
 
+  // Maintain chronological order directly during O(N log N) disjoint insertion
   const accepted = [];
   for (const cand of candidates) {
-    const overlaps = accepted.some(
-      (item) => cand.start < item.end && cand.end > item.start
-    );
-    if (!overlaps) {
-      accepted.push(cand);
-    }
+    insertIfDisjoint(accepted, cand);
   }
-
-  // Sort accepted entities chronologically by document position
-  accepted.sort((a, b) => a.start - b.start);
 
   const entities = accepted.map((item, idx) => ({
     ...item,

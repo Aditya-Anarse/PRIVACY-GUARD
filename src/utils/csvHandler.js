@@ -1,10 +1,27 @@
 /**
  * Browser-native RFC-4180 compliant CSV parser, delimiter detector, and sanitizer.
- * Preserves columns, rows, delimiters, and quoting while sanitizing cell values locally.
+ * Preserves columns, rows, delimiters, and quoting while sanitizing cell values locally
+ * and neutralizing spreadsheet formula injection (CWE-1236).
  */
 
 import { detectPII } from './piiDetector.js';
 import { applyRedaction, createPseudonymizer } from './redactionEngine.js';
+
+const FORMULA_INJECTION_REGEX = /^[\t\r ]*[=+\-@]|^[\t\r]/;
+
+/**
+ * Neutralize potential CSV/Spreadsheet formula injection payloads (=, +, -, @, leading tab/CR).
+ * @param {string} value
+ * @returns {string}
+ */
+export function neutralizeCSVFormula(value) {
+  const str = String(value ?? '');
+  if (!str) return str;
+  if (FORMULA_INJECTION_REGEX.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
 
 /**
  * Detect the dominant delimiter in a CSV string (, ; \t |).
@@ -65,6 +82,10 @@ export function parseCSV(text, delimiter) {
   const detectedDelimiter = delimiter || detectDelimiter(source);
   const lineEnding = source.includes('\r\n') ? '\r\n' : '\n';
 
+  if (!source) {
+    return { rows: [], delimiter: detectedDelimiter, lineEnding };
+  }
+
   const rows = [];
   let currentRow = [];
   let currentCell = '';
@@ -117,18 +138,23 @@ export function parseCSV(text, delimiter) {
 }
 
 /**
- * Serialize a cell safely using the active CSV delimiter.
+ * Serialize a cell safely using the active CSV delimiter and formula-injection protection.
  * @param {string} value
  * @param {string} delimiter
+ * @param {{ preventFormulaInjection?: boolean }} [options]
  * @returns {string}
  */
-export function escapeCSVCell(value, delimiter) {
-  const str = String(value ?? '');
+export function escapeCSVCell(value, delimiter, options = {}) {
+  const { preventFormulaInjection = true } = options;
+  const raw = String(value ?? '');
+  const str = preventFormulaInjection ? neutralizeCSVFormula(raw) : raw;
+
   const mustQuote =
     str.includes(delimiter) ||
     str.includes('"') ||
     str.includes('\n') ||
-    str.includes('\r');
+    str.includes('\r') ||
+    (preventFormulaInjection && str !== raw);
 
   if (!mustQuote) return str;
   return `"${str.replace(/"/g, '""')}"`;
@@ -139,16 +165,18 @@ export function escapeCSVCell(value, delimiter) {
  * @param {string[][]} rows
  * @param {string} delimiter
  * @param {string} [lineEnding]
+ * @param {{ preventFormulaInjection?: boolean }} [options]
  * @returns {string}
  */
-export function serializeCSV(rows, delimiter = ',', lineEnding = '\n') {
+export function serializeCSV(rows, delimiter = ',', lineEnding = '\n', options = {}) {
   return rows
-    .map((row) => row.map((cell) => escapeCSVCell(cell, delimiter)).join(delimiter))
+    .map((row) => row.map((cell) => escapeCSVCell(cell, delimiter, options)).join(delimiter))
     .join(lineEnding);
 }
 
 /**
- * Sanitize a CSV document cell-by-cell while preserving structure and pseudonym consistency.
+ * Sanitize a CSV document cell-by-cell while preserving structure, pseudonym consistency,
+ * and spreadsheet formula-injection neutralization.
  * @param {string} text
  * @param {string} mode
  * @param {object} detectorOptions

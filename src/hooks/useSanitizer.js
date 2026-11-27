@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SAMPLE_DATA } from '../data/sampleData.js';
 import { sanitizeCSVContent } from '../utils/csvHandler.js';
 import {
@@ -26,16 +26,27 @@ const DEFAULT_ENABLED_CATEGORIES = {
 
 export function useSanitizer({ onNotify } = {}) {
   // Sensitive text is kept strictly in ephemeral React state (never localStorage/cookies).
-  const [inputText, setInputTextRaw] = useState('');
-  const [history, setHistory] = useState([]);
+  const [editorState, setEditorState] = useState({ text: '', history: [] });
   const [fileName, setFileName] = useState(null);
   const [fileType, setFileType] = useState(null);
   const [redactionMode, setRedactionMode] = useState(REDACTION_MODES.PARTIAL);
   const [enabledCategories, setEnabledCategories] = useState(DEFAULT_ENABLED_CATEGORIES);
   const [customRules, setCustomRules] = useState([]);
   const [isScanning, setIsScanning] = useState(false);
-  const [lastScanTimestamp, setLastScanTimestamp] = useState(() => new Date().toISOString());
+  const [lastScanTimestamp, setLastScanTimestamp] = useState(null);
   const [hasExplicitlyAnalyzed, setHasExplicitlyAnalyzed] = useState(false);
+
+  const scanTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (scanTimerRef.current) {
+        clearTimeout(scanTimerRef.current);
+      }
+    };
+  }, []);
+
+  const inputText = editorState.text;
 
   const notify = useCallback(
     (message, type = 'info') => {
@@ -45,12 +56,13 @@ export function useSanitizer({ onNotify } = {}) {
   );
 
   const setInputText = useCallback((nextValue, options = {}) => {
-    setInputTextRaw((prev) => {
-      if (prev === nextValue) return prev;
-      if (!options.skipHistory) {
-        setHistory((h) => [...h.slice(-19), prev]);
-      }
-      return nextValue;
+    const normalized = typeof nextValue === 'string' ? nextValue : String(nextValue ?? '');
+    setEditorState((prev) => {
+      if (prev.text === normalized) return prev;
+      const nextHistory = options.skipHistory
+        ? prev.history
+        : [...prev.history.slice(-19), prev.text];
+      return { text: normalized, history: nextHistory };
     });
     if (options.clearFileMeta) {
       setFileName(null);
@@ -59,32 +71,40 @@ export function useSanitizer({ onNotify } = {}) {
   }, []);
 
   const undo = useCallback(() => {
-    setHistory((h) => {
-      if (h.length === 0) {
-        notify('Nothing to undo.', 'info');
-        return h;
+    setEditorState((prev) => {
+      if (prev.history.length === 0) {
+        return prev;
       }
-      const previous = h[h.length - 1];
-      setInputTextRaw(previous);
-      notify('Reverted to previous text state.', 'info');
-      return h.slice(0, -1);
+      const previous = prev.history[prev.history.length - 1];
+      return {
+        text: previous,
+        history: prev.history.slice(0, -1),
+      };
     });
-  }, [notify]);
+    if (editorState.history.length === 0) {
+      notify('Nothing to undo.', 'info');
+    } else {
+      notify('Reverted to previous text state.', 'info');
+    }
+  }, [editorState.history.length, notify]);
 
   const clearAll = useCallback(() => {
-    if (!inputText && !fileName) return;
-    setHistory((h) => [...h.slice(-19), inputText]);
-    setInputTextRaw('');
+    setEditorState((prev) => {
+      if (!prev.text && !fileName) return prev;
+      return {
+        text: '',
+        history: [...prev.history.slice(-19), prev.text],
+      };
+    });
     setFileName(null);
     setFileType(null);
     setHasExplicitlyAnalyzed(false);
     setLastScanTimestamp(null);
     notify('Workspace cleared. No data retained.', 'info');
-  }, [inputText, fileName, notify]);
+  }, [fileName, notify]);
 
   const resetAll = useCallback(() => {
-    setHistory([]);
-    setInputTextRaw('');
+    setEditorState({ text: '', history: [] });
     setFileName(null);
     setFileType(null);
     setRedactionMode(REDACTION_MODES.PARTIAL);
@@ -137,56 +157,69 @@ export function useSanitizer({ onNotify } = {}) {
     return Number((detection.detectionDurationMs + redaction.redactionDurationMs).toFixed(2));
   }, [detection.detectionDurationMs, redaction.redactionDurationMs]);
 
+  const triggerScanAnimation = useCallback(
+    (message) => {
+      if (scanTimerRef.current) {
+        clearTimeout(scanTimerRef.current);
+      }
+      setIsScanning(true);
+      scanTimerRef.current = setTimeout(() => {
+        setIsScanning(false);
+        scanTimerRef.current = null;
+        if (message) {
+          notify(message, 'success');
+        }
+      }, 240);
+    },
+    [notify]
+  );
+
   const analyzeNow = useCallback(() => {
     if (!inputText.trim()) {
       notify('Enter text or upload a .txt / .csv file before analyzing.', 'warning');
       return false;
     }
-    setIsScanning(true);
     setHasExplicitlyAnalyzed(true);
     setLastScanTimestamp(new Date().toISOString());
-
-    setTimeout(() => {
-      setIsScanning(false);
-      notify(
-        `Local scan complete: ${detection.counts.total} valid PII entities protected (${detection.rejectedCount} rejected).`,
-        'success'
-      );
-    }, 260);
+    triggerScanAnimation(
+      `Local scan complete: ${detection.counts.total} valid PII entities protected (${detection.rejectedCount} rejected).`
+    );
     return true;
-  }, [inputText, detection.counts.total, detection.rejectedCount, notify]);
+  }, [inputText, detection.counts.total, detection.rejectedCount, notify, triggerScanAnimation]);
 
   const loadSampleData = useCallback(() => {
-    setHistory((h) => [...h.slice(-19), inputText]);
-    setInputTextRaw(SAMPLE_DATA);
+    setEditorState((prev) => ({
+      text: SAMPLE_DATA,
+      history: [...prev.history.slice(-19), prev.text],
+    }));
     setFileName('employee_sample_record.txt');
     setFileType('txt');
-    setIsScanning(true);
     setHasExplicitlyAnalyzed(true);
     setLastScanTimestamp(new Date().toISOString());
-
-    setTimeout(() => {
-      setIsScanning(false);
-      notify('Sample dataset loaded and analyzed locally.', 'success');
-    }, 240);
-  }, [inputText, notify]);
+    triggerScanAnimation('Sample dataset loaded and analyzed locally.');
+  }, [triggerScanAnimation]);
 
   const handleFileUpload = useCallback(
     async (file) => {
       try {
         const parsed = await readLocalTextFile(file);
-        setHistory((h) => [...h.slice(-19), inputText]);
-        setInputTextRaw(parsed.content);
+        setEditorState((prev) => ({
+          text: parsed.content,
+          history: [...prev.history.slice(-19), prev.text],
+        }));
         setFileName(parsed.name);
         setFileType(parsed.extension);
         setHasExplicitlyAnalyzed(true);
         setLastScanTimestamp(new Date().toISOString());
-        notify(`Loaded "${parsed.name}" locally (${parsed.content.length.toLocaleString()} chars).`, 'success');
+        notify(
+          `Loaded "${parsed.name}" locally (${parsed.content.length.toLocaleString()} chars).`,
+          'success'
+        );
       } catch (err) {
         notify(err?.message || 'Failed to read file locally.', 'error');
       }
     },
-    [inputText, notify]
+    [notify]
   );
 
   const auditReport = useMemo(() => {
@@ -271,7 +304,7 @@ export function useSanitizer({ onNotify } = {}) {
   return {
     inputText,
     setInputText,
-    canUndo: history.length > 0,
+    canUndo: editorState.history.length > 0,
     undo,
     clearAll,
     resetAll,

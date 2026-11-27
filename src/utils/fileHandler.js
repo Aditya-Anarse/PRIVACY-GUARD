@@ -5,7 +5,7 @@
 
 import { PII_CATEGORIES } from './piiDetector.js';
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB safety limit for smooth browser processing
+export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB safety limit for smooth browser processing
 
 /**
  * Read a local File object into UTF-8 text using browser FileReader / File.text().
@@ -17,19 +17,37 @@ export async function readLocalTextFile(file) {
     throw new Error('No file provided.');
   }
 
-  const lowerName = file.name.toLowerCase();
+  const fileName = String(file.name || '');
+  const lowerName = fileName.toLowerCase();
   const isSupported = lowerName.endsWith('.txt') || lowerName.endsWith('.csv');
   if (!isSupported) {
     throw new Error('Unsupported file format. Please upload a .txt or .csv file.');
+  }
+
+  if (file.size === 0) {
+    throw new Error('The uploaded file is empty.');
   }
 
   if (file.size > MAX_FILE_SIZE_BYTES) {
     throw new Error('File exceeds the 5 MB browser processing limit.');
   }
 
-  const content = await file.text();
+  const content =
+    typeof file.text === 'function'
+      ? await file.text()
+      : await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to read file contents.'));
+          reader.readAsText(file);
+        });
+
+  if (content.includes('\0')) {
+    throw new Error('Binary files are not supported. Upload plain UTF-8 .txt or .csv files.');
+  }
+
   return {
-    name: file.name,
+    name: fileName,
     size: file.size,
     extension: lowerName.endsWith('.csv') ? 'csv' : 'txt',
     content,
@@ -82,11 +100,12 @@ export async function copyToClipboard(text) {
  * @returns {string}
  */
 export function formatAuditReportText(audit) {
+  const timestampLabel = audit.timestamp || 'Not yet scanned';
   const lines = [
     '============================================================',
     'PRIVACY GUARD — CLIENT-SIDE SANITIZATION AUDIT REPORT',
     '============================================================',
-    `Timestamp:            ${audit.timestamp}`,
+    `Timestamp:            ${timestampLabel}`,
     `Processing Mode:      100% Local Browser Engine (Zero Server Exposure)`,
     `Source File:          ${audit.fileName || 'Direct Text Input'}`,
     `Redaction Mode:       ${audit.redactionModeLabel}`,
@@ -121,9 +140,10 @@ export function formatAuditReportText(audit) {
  * @param {'txt' | 'csv' | 'audit'} targetType
  */
 export function buildSanitizedFilename(sourceFileName, targetType) {
-  const base = sourceFileName
+  const sanitized = sourceFileName
     ? sourceFileName.replace(/\.(txt|csv)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_')
-    : 'privacy_guard';
+    : '';
+  const base = sanitized || 'privacy_guard';
 
   if (targetType === 'audit') {
     return `${base}_audit_report.txt`;

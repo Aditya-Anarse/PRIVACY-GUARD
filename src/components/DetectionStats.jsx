@@ -8,7 +8,7 @@ import {
   Phone,
   ShieldCheck,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 
 function AnimatedCounter({ value }) {
   const ref = useRef(null);
@@ -32,7 +32,7 @@ function AnimatedCounter({ value }) {
   return <span ref={ref}>{value}</span>;
 }
 
-export default function DetectionStats({ counts, rejectedCount }) {
+function DetectionStats({ counts, rejectedCount }) {
   const cards = [
     {
       key: 'total',
@@ -107,10 +107,12 @@ export default function DetectionStats({ counts, rejectedCount }) {
           </div>
           <div className="mt-3">
             <div className="text-xs font-medium text-slate-300">{label}</div>
-            {subnote && <div className="mt-0.5 text-[10px] text-amber-300/80">{subnote}</div>}
+            {subnote && <div className="mt-0.5 text-[10px] text-amber-300/90">{subnote}</div>}
           </div>
         </motion.div>
       ))}
     </div>
   );
 }
+
+export default memo(DetectionStats);

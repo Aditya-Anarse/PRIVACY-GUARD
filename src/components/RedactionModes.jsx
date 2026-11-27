@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion';
 import { Check, EyeOff, KeyRound, Shield } from 'lucide-react';
+import { memo } from 'react';
 import { REDACTION_MODE_INFO, REDACTION_MODES } from '../utils/redactionEngine.js';
 
 const MODE_ICONS = {
@@ -8,7 +9,7 @@ const MODE_ICONS = {
   [REDACTION_MODES.PSEUDONYM]: KeyRound,
 };
 
-export default function RedactionModes({ selectedMode, onSelectMode }) {
+function RedactionModes({ selectedMode, onSelectMode }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -86,3 +87,5 @@ export default function RedactionModes({ selectedMode, onSelectMode }) {
     </div>
   );
 }
+
+export default memo(RedactionModes);

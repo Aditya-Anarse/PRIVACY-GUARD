@@ -153,7 +153,11 @@ export default function SanitizerWorkspace({ sanitizer }) {
                 </p>
               </div>
 
-              <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]">
+              <div
+                role="tablist"
+                aria-label="Filter detected entities"
+                className="flex items-center rounded-lg border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]"
+              >
                 {[
                   { id: 'all', label: `All (${combinedRows.length})` },
                   { id: 'verified', label: `Valid (${redaction.redactedEntities.length})` },
@@ -162,6 +166,8 @@ export default function SanitizerWorkspace({ sanitizer }) {
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={entityFilter === tab.id}
                     onClick={() => setEntityFilter(tab.id)}
                     className={`rounded-md px-2 py-1 font-medium transition ${
                       entityFilter === tab.id

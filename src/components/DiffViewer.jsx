@@ -1,8 +1,8 @@
 import { ArrowLeftRight, Copy, Link2, ShieldCheck } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { CORE_CATEGORY_KEYS, PII_CATEGORIES } from '../utils/piiDetector.js';
 
-export default function DiffViewer({ inputText, segments, onCopySanitized }) {
+function DiffViewer({ inputText, segments, onCopySanitized }) {
   const leftRef = useRef(null);
   const rightRef = useRef(null);
   const syncingRef = useRef(false);
@@ -47,6 +47,7 @@ export default function DiffViewer({ inputText, segments, onCopySanitized }) {
           <button
             type="button"
             onClick={() => setSyncScroll((s) => !s)}
+            aria-pressed={syncScroll}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
               syncScroll
                 ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
@@ -118,6 +119,9 @@ export default function DiffViewer({ inputText, segments, onCopySanitized }) {
             <div
               ref={leftRef}
               onScroll={() => handleScroll('left')}
+              role="region"
+              aria-label="Original unredacted text"
+              tabIndex={0}
               className="cyber-scroll h-72 overflow-y-auto p-4 font-mono text-[13px] leading-7 whitespace-pre-wrap break-words text-slate-200"
             >
               {segments.map((seg, i) => {
@@ -154,6 +158,9 @@ export default function DiffViewer({ inputText, segments, onCopySanitized }) {
             <div
               ref={rightRef}
               onScroll={() => handleScroll('right')}
+              role="region"
+              aria-label="Sanitized output text"
+              tabIndex={0}
               className="cyber-scroll h-72 overflow-y-auto p-4 font-mono text-[13px] leading-7 whitespace-pre-wrap break-words text-slate-200"
             >
               {segments.map((seg, i) => {
@@ -181,3 +188,5 @@ export default function DiffViewer({ inputText, segments, onCopySanitized }) {
     </div>
   );
 }
+
+export default memo(DiffViewer);

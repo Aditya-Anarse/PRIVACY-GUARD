@@ -8,9 +8,10 @@ import {
   FileText,
   ShieldCheck,
 } from 'lucide-react';
+import { memo } from 'react';
 import { CORE_CATEGORY_KEYS, PII_CATEGORIES } from '../utils/piiDetector.js';
 
-export default function AuditReport({
+function AuditReport({
   auditReport,
   hasInput,
   onDownloadTxt,
@@ -88,7 +89,9 @@ export default function AuditReport({
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400">Timestamp</span>
               <span className="font-mono text-[11px] text-slate-300">
-                {new Date(auditReport.timestamp).toLocaleString()}
+                {auditReport.timestamp
+                  ? new Date(auditReport.timestamp).toLocaleString()
+                  : 'Not yet scanned'}
               </span>
             </div>
           </div>
@@ -122,7 +125,14 @@ export default function AuditReport({
                       {count} <span className="text-slate-500">({pct}%)</span>
                     </span>
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                  <div
+                    role="progressbar"
+                    aria-label={`${cat.label} share`}
+                    aria-valuenow={pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900"
+                  >
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
@@ -191,3 +201,5 @@ export default function AuditReport({
     </div>
   );
 }
+
+export default memo(AuditReport);

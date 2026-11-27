@@ -97,6 +97,8 @@ export default function TextInput({
           <button
             type="button"
             onClick={() => setShowRules((s) => !s)}
+            aria-expanded={showRules}
+            aria-controls="filters-regex-panel"
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               showRules
                 ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
@@ -113,6 +115,7 @@ export default function TextInput({
       <AnimatePresence>
         {showRules && (
           <motion.div
+            id="filters-regex-panel"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
@@ -132,10 +135,11 @@ export default function TextInput({
                         key={key}
                         type="button"
                         onClick={() => onToggleCategory(key)}
+                        aria-pressed={active}
                         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
                           active
                             ? `${meta.color.badge}`
-                            : 'border-slate-800 bg-slate-900/50 text-slate-500'
+                            : 'border-slate-800 bg-slate-900/50 text-slate-400'
                         }`}
                       >
                         <span
@@ -162,8 +166,9 @@ export default function TextInput({
                       setRuleName(e.target.value);
                       setRuleError('');
                     }}
+                    aria-label="Custom rule label"
                     placeholder="Rule label (e.g. Employee ID)"
-                    className="sm:col-span-4 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                    className="sm:col-span-4 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
                   />
                   <input
                     type="text"
@@ -172,8 +177,9 @@ export default function TextInput({
                       setRulePattern(e.target.value);
                       setRuleError('');
                     }}
+                    aria-label="Custom regex pattern"
                     placeholder="Regex pattern (e.g. EMP-\d{5})"
-                    className="sm:col-span-6 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 font-mono text-xs text-cyan-200 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                    className="sm:col-span-6 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 font-mono text-xs text-cyan-200 placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
                   />
                   <button
                     type="submit"
@@ -183,7 +189,11 @@ export default function TextInput({
                     <span>Add</span>
                   </button>
                 </form>
-                {ruleError && <p className="mt-1.5 text-xs text-rose-400">{ruleError}</p>}
+                {ruleError && (
+                  <p role="alert" className="mt-1.5 text-xs text-rose-400">
+                    {ruleError}
+                  </p>
+                )}
 
                 {customRules.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">

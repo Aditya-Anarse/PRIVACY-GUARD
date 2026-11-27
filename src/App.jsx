@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   CheckCircle2,
   Code2,
@@ -90,8 +90,15 @@ export default function App() {
   const sanitizer = useSanitizer({ onNotify: addToast });
 
   return (
-    <div className="cyber-grid-bg relative min-h-screen overflow-x-hidden bg-[#040711] text-slate-100">
-      <Navbar />
+    <MotionConfig reducedMotion="user">
+      <div className="cyber-grid-bg relative min-h-screen overflow-x-hidden bg-[#040711] text-slate-100">
+        <a
+          href="#sanitizer"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-xl focus:bg-cyan-400 focus:px-4 focus:py-2 focus:text-xs focus:font-bold focus:text-slate-950"
+        >
+          Skip to sanitization workspace
+        </a>
+        <Navbar />
 
       <main>
         <Hero />
@@ -252,6 +259,7 @@ export default function App() {
           {toasts.map((toast) => (
             <motion.div
               key={toast.id}
+              role={toast.type === 'error' ? 'alert' : 'status'}
               initial={{ opacity: 0, y: 16, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.95 }}
@@ -274,5 +282,6 @@ export default function App() {
         </AnimatePresence>
       </div>
     </div>
+    </MotionConfig>
   );
 }

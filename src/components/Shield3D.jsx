@@ -260,6 +260,13 @@ function HolographicShieldScene() {
   const shieldGeom = useMemo(() => createShieldGeometry(), []);
   const edgesGeom = useMemo(() => new THREE.EdgesGeometry(shieldGeom, 18), [shieldGeom]);
 
+  useEffect(() => {
+    return () => {
+      shieldGeom.dispose();
+      edgesGeom.dispose();
+    };
+  }, [shieldGeom, edgesGeom]);
+
   useFrame(({ clock, pointer }, delta) => {
     const t = clock.getElapsedTime();
 
